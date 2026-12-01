@@ -51,13 +51,13 @@ A modern, independent Minecraft Java Edition launcher developed by **Zavira Stud
 - [x] Tauri project architecture.
 - [x] Rust backend implementation.
 - [x] User interface migration.
-- [ ] Microsoft authentication.
-- [ ] Minecraft installation and execution.
+- [x] Microsoft authentication.
+- [x] Minecraft installation and execution.
 - [x] Java management.
-- [ ] Mod loader integration.
-- [ ] Modrinth integration.
-- [ ] CurseForge integration.
-- [ ] Content management.
+- [x] Mod loader integration.
+- [x] Modrinth integration.
+- [x] CurseForge integration.
+- [x] Content management.
 - [x] Migration from previous versions.
 - [x] Automatic update system.
 - [ ] Multiplatform testing.
