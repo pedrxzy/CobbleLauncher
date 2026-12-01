@@ -1,3 +1,10 @@
+import { check } from "@tauri-apps/plugin-updater";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { getVersion } from "@tauri-apps/api/app";
+import { getCurrentLanguage } from "./i18n";
+import { showConfirm } from "./dialogs";
+// @ts-nocheck
+// Transitional DOM implementation from 1.2.0. Vue component migration pending.
 "use strict";
 
 // ==================================================
@@ -7,6 +14,24 @@
 const $ = (id) => document.getElementById(id);
 const translations = {
   "pt-BR": {
+    launcherUpdates: "Atualizações do launcher",
+    launcherCheckUpdates: "Verificar atualizações",
+    launcherChecking: "Verificando atualizações...",
+    launcherAvailable: "Atualização disponível",
+    launcherVersion: "Versão instalada",
+    launcherLater: "Mais tarde",
+    launcherDownloading: "Baixando atualização...",
+    launcherInstalling: "Instalando atualização...",
+    launcherCloseGame: "Feche o Minecraft antes de atualizar.",
+    launcherDev: "Atualizações indisponíveis no modo de desenvolvimento.",
+    launcherRestart: "Atualização instalada. Reinicie o launcher.",
+    launcherFinishTasks: "Feche outras tarefas do launcher antes de atualizar.",
+
+    skinLoadFailed: "Não foi possível carregar as skins salvas.",
+    skinPreviewAlt: "Personagem com a skin {name}",
+    skinPreviewFailed: "Não foi possível gerar a imagem da skin.",
+    skinModelLabel: "Modelo da skin",
+    skinModelSaveFailed: "Não foi possível salvar o modelo.",
     settings: "Configurações",
     customization: "PERSONALIZAÇÃO",
     settingsDescription: "Ajuste o ambiente do Minecraft para o seu computador.",
@@ -17,6 +42,7 @@ const translations = {
     installationSettings: "Configurações da instalação",
     installation: "Instalação",
     noInstallation: "Nenhuma instalação disponível",
+    emptyInstallations: "Você ainda não tem instalações. Crie uma acima para começar.",
     maxRam: "Memória RAM máxima (MB)",
     java: "Java",
     saveSettings: "Salvar configurações",
@@ -31,7 +57,7 @@ const translations = {
     validateJava: "Validar caminho",
     saveSettingsHint: "Configurações salvas com sucesso.",
     gameFolderDescription: "As instalações do Minecraft e seus arquivos ficam na pasta de dados do CobbleLauncher.",
-    gameFolderHint: "Abre a pasta utilizada pelo CobbleLauncher no Windows.",
+    gameFolderHint: "Abre a pasta utilizada pelo CobbleLauncher no seu sistema.",
     javaValidationUnavailable: "Validação de Java indisponível.",
     javaCheckingPath: "Verificando caminho...",
     javaExecutableFound: "Executável Java encontrado.",
@@ -112,10 +138,12 @@ const translations = {
     noModDescription: "Sem descrição disponível.",
     unknownAuthor: "Autor desconhecido",
     downloaded: "Baixado",
+    possibleDuplicate: "Possível duplicado",
+    installedDisabled: "Instalado (desativado)",
+    contentVersionConflict: "Uma versão diferente já está instalada. Verifique o conteúdo e suas dependências.",
     install: "Instalar",
     download: "Baixar",
     modInstallationUnavailable: "A função de instalação não está disponível. Verifique o preload.js.",
-    createInstallationFirst: "Crie uma instalação na tela Versões primeiro.",
     preparingModpack: 'Preparando o modpack "{name}"...',
     downloadingMod: 'Baixando "{name}"...',
     modpackInstalledNewProfile: 'Modpack "{name}" instalado em um perfil novo.',
@@ -235,9 +263,6 @@ const translations = {
     updatingCape: "Atualizando sua capa...",
     capeUpdatedSuccess: "Capa atualizada com sucesso.",
     switchCapeFailed: "Não foi possível trocar a capa.",
-    capeHiddenSuccess: "Capa ocultada com sucesso.",
-    hideCapeFailed: "Não foi possível ocultar a capa.",
-    hidingCape: "Ocultando capa...",
     renameSkin: "Renomear",
     modsPageDescription: "Encontre mods compatíveis com suas instalações.",
     modsSelectedInstallation: "Instalação selecionada",
@@ -255,7 +280,6 @@ const translations = {
     searchResultsStatus: "{count} resultado(s) · Página {current} de {total}",
     systemDefault: "Padrão do sistema",
     noticeTitle: "Aviso",
-    close: "Fechar",
     allRightsReserved: "Todos os direitos reservados.",
     updateNowButton: "Atualizar agora",
     updateDownloading: "Baixando atualização: {percent}%",
@@ -292,6 +316,24 @@ const translations = {
   },
 
   "en-US": {
+    launcherUpdates: "Launcher updates",
+    launcherCheckUpdates: "Check for updates",
+    launcherChecking: "Checking for updates...",
+    launcherAvailable: "Update available",
+    launcherVersion: "Installed version",
+    launcherLater: "Later",
+    launcherDownloading: "Downloading update...",
+    launcherInstalling: "Installing update...",
+    launcherCloseGame: "Close Minecraft before updating.",
+    launcherDev: "Updates are unavailable in development mode.",
+    launcherRestart: "Update installed. Restart the launcher.",
+    launcherFinishTasks: "Finish other launcher tasks before updating.",
+
+    skinLoadFailed: "Could not load saved skins.",
+    skinPreviewAlt: "Character wearing the {name} skin",
+    skinPreviewFailed: "Could not generate the skin preview.",
+    skinModelLabel: "Skin model",
+    skinModelSaveFailed: "Could not save the skin model.",
     settings: "Settings",
     customization: "CUSTOMIZATION",
     settingsDescription: "Adjust the Minecraft environment for your computer.",
@@ -302,6 +344,7 @@ const translations = {
     installationSettings: "Installation settings",
     installation: "Installation",
     noInstallation: "No installations available",
+    emptyInstallations: "You do not have any installations yet. Create one above to get started.",
     maxRam: "Maximum RAM (MB)",
     java: "Java",
     saveSettings: "Save settings",
@@ -316,7 +359,7 @@ const translations = {
     validateJava: "Validate path",
     saveSettingsHint: "Settings saved successfully.",
     gameFolderDescription: "Minecraft installations and their files are stored in the CobbleLauncher data folder.",
-    gameFolderHint: "Opens the folder used by CobbleLauncher on Windows.",
+    gameFolderHint: "Opens the folder used by CobbleLauncher on your system.",
     javaValidationUnavailable: "Java validation is unavailable.",
     javaCheckingPath: "Checking path...",
     javaExecutableFound: "Java executable found.",
@@ -397,10 +440,12 @@ const translations = {
     noModDescription: "No description available.",
     unknownAuthor: "Unknown author",
     downloaded: "Downloaded",
+    possibleDuplicate: "Possible duplicate",
+    installedDisabled: "Installed (disabled)",
+    contentVersionConflict: "A different version is already installed. Check the content and its dependencies.",
     install: "Install",
     download: "Download",
     modInstallationUnavailable: "The installation function is unavailable. Check preload.js.",
-    createInstallationFirst: "Create an installation on the Versions screen first.",
     preparingModpack: 'Preparing modpack "{name}"...',
     downloadingMod: 'Downloading "{name}"...',
     modpackInstalledNewProfile: 'Modpack "{name}" installed in a new profile.',
@@ -515,9 +560,6 @@ const translations = {
     updatingCape: "Updating your cape...",
     capeUpdatedSuccess: "Cape updated successfully.",
     switchCapeFailed: "Could not change the cape.",
-    capeHiddenSuccess: "Cape hidden successfully.",
-    hideCapeFailed: "Could not hide the cape.",
-    hidingCape: "Hiding cape...",
     renameSkin: "Rename",
     modsPageDescription: "Find mods compatible with your installations.",
     modsSelectedInstallation: "Selected installation",
@@ -535,7 +577,6 @@ const translations = {
     searchResultsStatus: "{count} result(s) · Page {current} of {total}",
     systemDefault: "System default",
     noticeTitle: "Notice",
-    close: "Close",
     allRightsReserved: "All rights reserved.",
     updateNowButton: "Update now",
     updateDownloading: "Downloading update: {percent}%",
@@ -572,6 +613,24 @@ const translations = {
   },
 
   "es-ES": {
+    launcherUpdates: "Actualizaciones del launcher",
+    launcherCheckUpdates: "Buscar actualizaciones",
+    launcherChecking: "Buscando actualizaciones...",
+    launcherAvailable: "Actualización disponible",
+    launcherVersion: "Versión instalada",
+    launcherLater: "Más tarde",
+    launcherDownloading: "Descargando actualización...",
+    launcherInstalling: "Instalando actualización...",
+    launcherCloseGame: "Cierra Minecraft antes de actualizar.",
+    launcherDev: "Las actualizaciones no están disponibles en modo de desarrollo.",
+    launcherRestart: "Actualización instalada. Reinicia el launcher.",
+    launcherFinishTasks: "Finaliza las demás tareas del launcher antes de actualizar.",
+
+    skinLoadFailed: "No se pudieron cargar las skins guardadas.",
+    skinPreviewAlt: "Personaje con la skin {name}",
+    skinPreviewFailed: "No se pudo generar la imagen de la skin.",
+    skinModelLabel: "Modelo de la skin",
+    skinModelSaveFailed: "No se pudo guardar el modelo de la skin.",
     settings: "Configuración",
     customization: "PERSONALIZACIÓN",
     settingsDescription: "Ajusta el entorno de Minecraft para tu ordenador.",
@@ -582,6 +641,7 @@ const translations = {
     installationSettings: "Configuración de la instalación",
     installation: "Instalación",
     noInstallation: "No hay instalaciones disponibles",
+    emptyInstallations: "Todavía no tienes instalaciones. Crea una arriba para comenzar.",
     maxRam: "Memoria RAM máxima (MB)",
     java: "Java",
     saveSettings: "Guardar configuración",
@@ -596,7 +656,7 @@ const translations = {
     validateJava: "Validar ruta",
     saveSettingsHint: "Configuración guardada correctamente.",
     gameFolderDescription: "Las instalaciones de Minecraft y sus archivos se guardan en la carpeta de datos de CobbleLauncher.",
-    gameFolderHint: "Abre la carpeta que CobbleLauncher utiliza en Windows.",
+    gameFolderHint: "Abre la carpeta que CobbleLauncher utiliza en tu sistema.",
     javaValidationUnavailable: "La validación de Java no está disponible.",
     javaCheckingPath: "Comprobando la ruta...",
     javaExecutableFound: "Se ha encontrado el ejecutable de Java.",
@@ -677,10 +737,12 @@ const translations = {
     noModDescription: "No hay descripción disponible.",
     unknownAuthor: "Autor desconocido",
     downloaded: "Descargado",
+    possibleDuplicate: "Posible duplicado",
+    installedDisabled: "Instalado (desactivado)",
+    contentVersionConflict: "Ya hay otra versión instalada. Revisa el contenido y sus dependencias.",
     install: "Instalar",
     download: "Descargar",
     modInstallationUnavailable: "La función de instalación no está disponible. Comprueba preload.js.",
-    createInstallationFirst: "Crea una instalación primero en la pantalla Versiones.",
     preparingModpack: 'Preparando el modpack "{name}"...',
     downloadingMod: 'Descargando "{name}"...',
     modpackInstalledNewProfile: 'Modpack "{name}" instalado en un perfil nuevo.',
@@ -795,9 +857,6 @@ const translations = {
     updatingCape: "Actualizando tu capa...",
     capeUpdatedSuccess: "Capa actualizada correctamente.",
     switchCapeFailed: "No se pudo cambiar la capa.",
-    capeHiddenSuccess: "Capa ocultada correctamente.",
-    hideCapeFailed: "No se pudo ocultar la capa.",
-    hidingCape: "Ocultando capa...",
     renameSkin: "Renombrar",
     modsPageDescription: "Encuentra mods compatibles con tus instalaciones.",
     modsSelectedInstallation: "Instalación seleccionada",
@@ -815,7 +874,6 @@ const translations = {
     searchResultsStatus: "{count} resultado(s) · Página {current} de {total}",
     systemDefault: "Predeterminado del sistema",
     noticeTitle: "Aviso",
-    close: "Cerrar",
     allRightsReserved: "Todos los derechos reservados.",
     updateNowButton: "Actualizar ahora",
     updateDownloading: "Descargando actualización: {percent}%",
@@ -852,38 +910,6 @@ const translations = {
   }
 };
 
-
-function getCurrentLanguage() {
-  const savedLanguage = localStorage.getItem("cobblelauncher-language");
-
-  if (
-    savedLanguage &&
-    savedLanguage !== "system" &&
-    Object.hasOwn(translations, savedLanguage)
-  ) {
-    return savedLanguage;
-  }
-
-  if (savedLanguage === "system") {
-    const systemLanguage = navigator.language.toLowerCase();
-
-    if (systemLanguage.startsWith("pt")) {
-      return "pt-BR";
-    }
-
-    if (systemLanguage.startsWith("es")) {
-      return "es-ES";
-    }
-
-    if (systemLanguage.startsWith("en")) {
-      return "en-US";
-    }
-
-    return "en-US";
-  }
-
-  return "pt-BR";
-}
 
 function translate(key) {
   const language = getCurrentLanguage();
@@ -1062,6 +1088,95 @@ const cancelProfileButton = $("cancel-profile");
 // Configurações
 const settingsForm = $("settings-form");
 const maxRamInput = $("max-ram");
+
+const ramSlider = $("ram-slider");
+const ramLimitLabel = $("ram-limit-label");
+const ramSystemInfo = $("ram-system-info");
+const ramWarning = $("ram-warning");
+
+let detectedRamMb = 0;
+let maxAllowedRam = 65536;
+
+const ramTranslations = {
+  "pt-BR": {
+    total: "RAM total detectada",
+    warning: "Deixe memória suficiente para o sistema operacional."
+  },
+  "en-US": {
+    total: "Total detected RAM",
+    warning: "Leave enough memory for the operating system."
+  },
+  "es-ES": {
+    total: "RAM total detectada",
+    warning: "Deja suficiente memoria para el sistema operativo."
+  }
+};
+
+function syncRamControls() {
+  if (!maxRamInput || !ramSlider) return;
+
+  const value = Number(maxRamInput.value);
+
+  ramSlider.value = String(value);
+
+  const t = ramTranslations[getCurrentLanguage()]
+    ?? ramTranslations["pt-BR"];
+
+  if (ramSystemInfo && detectedRamMb > 0) {
+    ramSystemInfo.textContent =
+      `${t.total}: ${(detectedRamMb / 1024).toFixed(2)} GB`;
+  }
+
+  if (ramWarning) {
+    ramWarning.textContent = t.warning;
+
+    ramWarning.hidden =
+      detectedRamMb === 0 ||
+      detectedRamMb - value >= 2048;
+  }
+}
+
+async function initializeRamControls() {
+  if (!maxRamInput || !ramSlider) return;
+
+  try {
+    const memory = await window.cobble.getSystemMemory();
+
+    detectedRamMb = Number(memory.totalRamMb);
+    maxAllowedRam = Number(memory.maxRamMb);
+
+    if (!Number.isFinite(maxAllowedRam) || maxAllowedRam < 1024) {
+      throw new Error("Invalid system memory");
+    }
+
+    maxRamInput.max = String(maxAllowedRam);
+
+    const sliderMax = Math.floor(maxAllowedRam / 1024) * 1024;
+
+    ramSlider.max = String(sliderMax);
+
+    if (ramLimitLabel) {
+      ramLimitLabel.textContent = `${sliderMax / 1024} GB`;
+    }
+
+    ramSlider.disabled = false;
+
+    syncRamControls();
+  } catch (error) {
+    console.error("[RAM] Detection failed:", error);
+    ramSlider.disabled = true;
+  }
+}
+
+ramSlider?.addEventListener("input", () => {
+  maxRamInput.value = ramSlider.value;
+  syncRamControls();
+});
+
+maxRamInput?.addEventListener("input", syncRamControls);
+
+void initializeRamControls();
+
 const javaMode = $("java-mode");
 const javaPath = $("java-path");
 const javaPathGroup = $("java-path-group");
@@ -1099,6 +1214,7 @@ function isDuplicateContentError(error) {
   const message = String(error?.message || error || "");
 
   return (
+    message.includes("COBBLE_DUPLICATE:") ||
     message.includes("parece já estar instalado") ||
     message.includes("já está instalado neste perfil") ||
     message.includes("Já existe um arquivo chamado")
@@ -1608,7 +1724,16 @@ function resetLaunchProgress() {
 // NAVEGAÇÃO
 // ==================================================
 
+let defaultPortraitsTask = null;
+
 function navigateTo(pageName) {
+  if (pageName === "skins" && !defaultPortraitsTask) {
+    defaultPortraitsTask = loadDefaultSkinPortraits().catch((error) => {
+      defaultPortraitsTask = null;
+      console.error("Erro ao carregar as skins padrão:", error);
+    });
+  }
+
   document.querySelectorAll(".nav").forEach((button) => {
     button.classList.toggle(
       "active",
@@ -1698,13 +1823,13 @@ function renderProfiles() {
   populateProfileSelect(
     modsProfile,
     previousMods,
-    "Nenhuma instalação disponível"
+    translate("noInstallation")
   );
 
   populateProfileSelect(
     settingsProfile,
     previousSettings,
-    "Nenhuma instalação disponível"
+    translate("noInstallation")
   );
 
   if (!profilesList) return;
@@ -1714,7 +1839,7 @@ function renderProfiles() {
   if (profiles.length === 0) {
     profilesList.append(
       showMessage(
-        "Ainda não tens instalações. Cria uma acima para começar."
+        translate("emptyInstallations")
       )
     );
     updateModsInfo();
@@ -1885,47 +2010,14 @@ function editProfile(id) {
 function showConfirmModal({
   title,
   message,
-  confirmText = "Confirmar"
+  confirmText
 }) {
-  return new Promise((resolve) => {
-    const modal = document.getElementById("deleteSkinModal");
-    const titleElement = document.getElementById("deleteSkinTitle");
-    const messageElement = document.getElementById("deleteSkinMessage");
-    const cancelButton = document.getElementById("cancelDeleteSkin");
-    const confirmButton = document.getElementById("confirmDeleteSkin");
-
-    if (
-      !modal ||
-      !titleElement ||
-      !messageElement ||
-      !cancelButton ||
-      !confirmButton
-    ) {
-      console.error("[CobbleLauncher] Painel de confirmação não encontrado.");
-      resolve(false);
-      return;
-    }
-
-    titleElement.textContent = title;
-    messageElement.textContent = message;
-    confirmButton.textContent = confirmText;
-
-    const finish = (confirmed) => {
-      modal.hidden = true;
-      cancelButton.removeEventListener("click", onCancel);
-      confirmButton.removeEventListener("click", onConfirm);
-      resolve(confirmed);
-    };
-
-    const onCancel = () => finish(false);
-    const onConfirm = () => finish(true);
-
-    cancelButton.addEventListener("click", onCancel);
-    confirmButton.addEventListener("click", onConfirm);
-
-    modal.hidden = false;
-    cancelButton.focus();
-  });
+  return showConfirm(
+    message,
+    title,
+    true,
+    confirmText
+  );
 }
 
 async function deleteProfile(id) {
@@ -2125,6 +2217,7 @@ function loadProfileSettings() {
 
   if (maxRamInput) {
     maxRamInput.value = profile.maxRam ?? 4096;
+    syncRamControls();
   }
 
   if (javaMode) {
@@ -2211,7 +2304,7 @@ settingsForm?.addEventListener("submit", async (event) => {
   if (
     !Number.isInteger(maxRam) ||
     maxRam < 1024 ||
-    maxRam > 65536
+    maxRam > maxAllowedRam
   ) {
     setStatus(translate("ramRangeError"));
     return;
@@ -2372,39 +2465,17 @@ async function renderModResults(mods) {
   const selectedWorld = $("datapack-search-world")?.value;
   const renderRequest = modsSearchRequest;
 
-  let installedIds = new Set();
-
-if (
-  ["mod", "resourcepack", "shader", "datapack"].includes(selectedCategory) &&
-  (selectedCategory !== "datapack" || $("datapack-search-world")?.value) &&
-  selectedProfileId &&
-  window.cobble?.getInstalledContent
-) {
-  try {
-    const installedContent =
-  await window.cobble.getInstalledContent({
-    profileId: selectedProfileId,
-    category: selectedCategory,
-    worldId: selectedCategory === "datapack"
-      ? $("datapack-search-world")?.value
-      : undefined
-  });
-
-    installedIds = new Set(
-      installedContent.flatMap((item) => item.projectIds || [item.projectId])
-    );
-    console.log("[Diagnóstico] Categoria:", selectedCategory);
-console.log("[Diagnóstico] Perfil:", selectedProfileId);
-console.log("[Diagnóstico] Conteúdos:", installedContent);
-console.log("[Diagnóstico] IDs:", [...installedIds]);
-
-  } catch (error) {
-    console.error(
-      "[Conteúdo instalado]",
-      error
-    );
+  let identities = {};
+  if (["mod", "resourcepack", "shader", "datapack"].includes(selectedCategory) &&
+      selectedProfileId && (selectedCategory !== "datapack" || selectedWorld) && window.cobble?.identifyContent) {
+    try {
+      identities = await window.cobble.identifyContent({
+        profileId: selectedProfileId, category: selectedCategory, worldId: selectedWorld,
+        platform: selectedPlatform,
+        hits: mods.map(({id,title,slug}) => ({id:String(id),title,slug}))
+      }) || {};
+    } catch (error) { console.error("[Content V3]",error); }
   }
-}
 
   // Evita exibir resultados antigos se o perfil ou a categoria mudar.
   if (
@@ -2467,27 +2538,27 @@ formatModDownloads(mod.downloads);
 
 const isModpack = selectedCategory === "modpack";
 
-const installedId =
-  modsPlatform === "curseforge"
-    ? `curseforge-${mod.id}`
-    : mod.id;
-    console.log(
-  "[Diagnóstico] Resultado da pesquisa:",
-  mod.title,
-  installedId,
-  installedIds.has(installedId)
-);
-
-const isInstalled =
-  ["mod", "resourcepack", "shader", "datapack"]
-    .includes(selectedCategory) &&
-  installedIds.has(installedId);
+const identity = Object.prototype.hasOwnProperty.call(identities,String(mod.id)) ? identities[String(mod.id)] : null;
+const isInstalled = identity?.status === "installed";
+if (identity?.status === "possible") {
+  const hint = document.createElement("p");
+  hint.className = "mod-meta";
+  hint.textContent = `${translate("possibleDuplicate")} · ${identity.filename}`;
+  details.appendChild(hint);
+}
+if (isInstalled) {
+  const hint = document.createElement("p");
+  hint.className = "mod-meta";
+  const source = identity.source === "modrinth" ? "Modrinth" : identity.source === "curseforge" ? "CurseForge" : "";
+  hint.textContent = [identity.enabled === false ? translate("installedDisabled") : translate("downloaded"), source, identity.filename].filter(Boolean).join(" · ");
+  details.appendChild(hint);
+}
 
     function setDownloadedState() {
       addButton.textContent = translate("downloaded");
       addButton.classList.add("downloaded");
       addButton.disabled = true;
-      addButton.setAttribute("aria-label", `${mod.title} — Baixado`);
+      addButton.setAttribute("aria-label", `${mod.title} — ${translate("downloaded")}`);
     }
 
     if (isInstalled) {
@@ -2499,7 +2570,7 @@ const isInstalled =
     }
 
     addButton.addEventListener("click", async () => {
-      if (addButton.disabled || renderRequest !== modsSearchRequest || selectedProfileId !== modsProfile?.value || selectedCategory !== modsCategory || selectedPlatform !== modsPlatform) return;
+      if (addButton.disabled || renderRequest !== modsSearchRequest || selectedProfileId !== modsProfile?.value || selectedCategory !== modsCategory || selectedPlatform !== modsPlatform || (selectedCategory === "datapack" && selectedWorld !== $("datapack-search-world")?.value)) return;
 
     const installFunction =
       modsPlatform === "curseforge"
@@ -2591,6 +2662,7 @@ if (
   (categoryAtClick !== "datapack" || worldId === $("datapack-search-world")?.value)
 ) {
   setDownloadedState();
+  scheduleModsSearch(false);
 } else {
   addButton.disabled = false;
 }
@@ -2603,12 +2675,16 @@ if (
   if (isDuplicateContentError(error)) {
     scheduleModsSearch(true);
     modsSearchStatus.textContent =
-      "Este mod já está instalado neste perfil.";
+      translate("modAlreadyInstalled");
 
     showModNotice(
   translate("modAlreadyInstalled"),
   translate("modAlreadyInstalledTitle")
 );
+  } else if (errorMessage.includes("COBBLE_VERSION_CONFLICT:")) {
+    modsSearchStatus.textContent = translate("contentVersionConflict");
+    showModNotice(translate("contentVersionConflict"), translate("installFailedTitle"));
+    addButton.disabled = false;
   } else if (
     modsPlatform === "curseforge" &&
     categoryAtClick === "mod"
@@ -3087,6 +3163,7 @@ accountButton?.addEventListener("click", async () => {
   try {
     const account = await window.cobble.loginMicrosoft();
     setAccount(account);
+    await loadAccountCapes();
   } catch (error) {
     console.error("[Login] Erro:", error);
 
@@ -3276,6 +3353,7 @@ setStatus(statusText);
 
     if (
       stage === "error" ||
+      stage === "crashed" ||
       text.startsWith("O Minecraft fechou inesperadamente.") ||
       text.startsWith("Erro ao iniciar o Minecraft:")
     ) {
@@ -3692,9 +3770,7 @@ async function initialize() {
     restoreSession()
   ]);
 
-  loadDefaultSkinPortraits().catch((error) => {
-  console.error("Erro ao carregar as skins padrão:", error);
-});
+
 
   loadProfileSettings();
   updateModsInfo();
@@ -3707,7 +3783,8 @@ initialize();
 async function generateSkinPortrait(skin) {
   const canvas = document.createElement("canvas");
 
-  const viewer = new window.skinview3d.SkinViewer({
+  const { SkinViewer } = await import("skinview3d");
+  const viewer = new SkinViewer({
     canvas,
     width: 256,
     height: 384,
@@ -3909,7 +3986,7 @@ if (updateStatus) {
       skinPreview.className = "skin-preview";
 
       const preview = document.createElement("img");
-preview.alt = `Personagem com a skin ${skin.name}`;
+preview.alt = translate("skinPreviewAlt").replace("{name}", skin.name);
 preview.className = "skin-portrait";
 preview.src = "";
 
@@ -3925,14 +4002,14 @@ generateSkinPortrait(skin)
       error
     );
 
-    preview.alt = "Não foi possível gerar a imagem da skin";
+    preview.alt = translate("skinPreviewFailed");
   });
 
 const skinName = document.createElement("h3");
 skinName.textContent = skin.name.replace(/\.png$/i, "");
 
 const modelLabel = document.createElement("label");
-modelLabel.textContent = "Modelo da skin";
+modelLabel.textContent = translate("skinModelLabel");
 
 const modelSelect = document.createElement("select");
 modelSelect.className = "skin-model-select";
@@ -3958,10 +4035,21 @@ modelSelect.addEventListener("change", async () => {
     });
 
     if (!result?.success) {
-      throw new Error("Não foi possível salvar o modelo.");
+      throw new Error(translate("skinModelSaveFailed"));
     }
 
     skin.model = modelSelect.value;
+
+    if (selectedAccountSkin?.name === skin.name) {
+      selectedAccountSkin.model = skin.model;
+    }
+
+    try {
+      preview.src = await generateSkinPortrait(skin);
+    } catch (previewError) {
+      console.error("[Skins] Preview update failed:", previewError);
+    }
+
 
     if (skinStatus) {
       skinStatus.textContent = translate("skinModelSaved")
@@ -4082,7 +4170,7 @@ importedSkinsGrid.appendChild(skinCard);
 
   if (skinStatus) {
     skinStatus.textContent =
-      error.message || "Não foi possível carregar as skins salvas.";
+      translate("skinLoadFailed");
   }
 }
 }
@@ -4281,21 +4369,25 @@ function createCapePreview(textureUrl) {
     const image = new Image();
 
     image.onload = () => {
-      const canvas = document.createElement("canvas");
-      canvas.width = 10;
-      canvas.height = 16;
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = 10;
+        canvas.height = 16;
 
-      const context = canvas.getContext("2d");
-      context.imageSmoothingEnabled = false;
+        const context = canvas.getContext("2d");
+        context.imageSmoothingEnabled = false;
 
-      // Recorta a área frontal da textura da capa.
-      context.drawImage(
-        image,
-        1, 1, 10, 16,
-        0, 0, 10, 16
-      );
+        context.drawImage(
+          image,
+          1, 1, 10, 16,
+          0, 0, 10, 16
+        );
 
-      resolve(canvas.toDataURL("image/png"));
+        resolve(canvas.toDataURL("image/png"));
+      } catch (error) {
+        console.error("[Capes] Preview error:", error);
+        resolve(textureUrl);
+      }
     };
 
     image.onerror = () => resolve(textureUrl);
@@ -4334,7 +4426,10 @@ async function loadAccountCapes() {
     capeImage.className = "cape-image";
     capeImage.loading = "lazy";
 
-    const textureUrl = cape.url.replace(/^http:/i, "https:");
+    const textureUrl =
+      cape.textureData ||
+      cape.url?.replace(/^http:/i, "https:") ||
+      "";
 
     createCapePreview(textureUrl).then((previewUrl) => {
       capeImage.src = previewUrl;
@@ -4427,154 +4522,142 @@ if (languageSelect) {
 
     window.cobble.setLanguage(getCurrentLanguage());
     applyTranslations();
+    syncRamControls();
+    renderProfiles();
   });
 }
 
-const checkUpdatesButton = document.getElementById("check-updates-button");
-const updateButtonLabel = document.getElementById("update-button-label");
+// Native Tauri updater. The old Electron dispatch stubs are not used.
+const checkUpdatesButton = $("check-updates-button");
+const settingsUpdateButton = $("settings-check-updates");
+const updateStatus = $("launcher-update-status");
+let pendingUpdate = null;
+let checkingUpdate = false;
+let updateInProgress = false;
+let updateInstalled = false;
+let launcherVersion = "";
+let updateStatusKey = "";
 
-let updateReadyToInstall = false;
-let updateDownloading = false;
-
-function setUpdateButtonText(key, replacements = {}) {
-  if (!updateButtonLabel) return;
-
-  let text = translate(key);
-
-  for (const [name, value] of Object.entries(replacements)) {
-    text = text.replace(`{${name}}`, String(value));
-  }
-
-  updateButtonLabel.textContent = text;
+function paintUpdateStatus(key = updateStatusKey) {
+  updateStatusKey = key;
+  if (updateStatus) updateStatus.textContent = key ? translate(key) : "";
+  const version = $("launcher-version");
+  if (version && launcherVersion) version.textContent = `${translate("launcherVersion")}: ${launcherVersion}`;
 }
 
-if (checkUpdatesButton && updateButtonLabel) {
-  checkUpdatesButton.hidden = true;
-
-  window.cobble.onUpdateStatus((data) => {
-    if (data.status === "checking") {
-      checkUpdatesButton.hidden = true;
-    }
-
-    if (data.status === "available") {
-      checkUpdatesButton.hidden = false;
-      checkUpdatesButton.disabled = false;
-      setUpdateButtonText("updateNowButton");
-    }
-
-    if (data.status === "downloading") {
-      updateDownloading = true;
-      checkUpdatesButton.hidden = false;
-      checkUpdatesButton.disabled = true;
-
-      setUpdateButtonText("updateDownloading", {
-        percent: Math.floor(data.percent)
-      });
-    }
-
-    if (data.status === "downloaded") {
-      updateDownloading = false;
-      updateReadyToInstall = true;
-      checkUpdatesButton.hidden = false;
-      checkUpdatesButton.disabled = false;
-      setUpdateButtonText("updateInstallRestart");
-
-      const confirmed = confirm(
-        translate("updateConfirmInstall")
-          .replace("{version}", data.version)
-      );
-
-      if (confirmed) {
-        window.cobble.installUpdate();
-      }
-    }
-
-    if (data.status === "not-available") {
-      checkUpdatesButton.hidden = true;
-      checkUpdatesButton.disabled = false;
-    }
-
-    if (data.status === "error") {
-  const wasDownloading = updateDownloading;
-
-  updateDownloading = false;
-  checkUpdatesButton.disabled = false;
-
-  if (updateReadyToInstall) {
-    checkUpdatesButton.hidden = false;
-    setUpdateButtonText("updateInstallRestart");
-  } else {
-    checkUpdatesButton.hidden = !wasDownloading;
-    setUpdateButtonText("updateNowButton");
+function refreshUpdateControls() {
+  if (checkUpdatesButton) {
+    checkUpdatesButton.hidden = !pendingUpdate && !updateInstalled;
+    checkUpdatesButton.disabled = checkingUpdate || updateInProgress;
+    $("update-button-label").textContent = translate(updateInstalled ? "updateInstallRestart" : "updateNowButton");
   }
-
-  console.error("[Updates] Erro:", data.message);
+  if (settingsUpdateButton) settingsUpdateButton.disabled = checkingUpdate || updateInProgress;
 }
-  });
 
-  checkUpdatesButton.addEventListener("click", async () => {
-    if (updateReadyToInstall) {
-      await window.cobble.installUpdate();
-      return;
-    }
+async function checkLauncherUpdate(manual = false) {
+  if (checkingUpdate || updateInProgress) return;
+  if (updateInstalled || pendingUpdate) { if (manual) openLauncherUpdate(); return; }
+  if (import.meta.env.DEV) { if (manual) paintUpdateStatus("launcherDev"); return; }
+  checkingUpdate = true;
+  refreshUpdateControls();
+  if (manual) paintUpdateStatus("launcherChecking");
+  try {
+    pendingUpdate = await check({ timeout: 20000 });
+    paintUpdateStatus(pendingUpdate ? "launcherAvailable" : "updateAlreadyCurrent");
+    if (manual && pendingUpdate) openLauncherUpdate();
+  } catch (error) {
+    console.error("[Updater]", error);
+    paintUpdateStatus("updateErrorChecking");
+  } finally {
+    checkingUpdate = false;
+    refreshUpdateControls();
+  }
+}
 
-    if (updateDownloading) return;
-
-    updateDownloading = true;
-    checkUpdatesButton.disabled = true;
-    setUpdateButtonText("updatePreparing");
-
+function openLauncherUpdate() {
+  if (updateInProgress || $("launcher-update-dialog")) return;
+  if (!pendingUpdate && !updateInstalled) return;
+  const dialog = document.createElement("dialog");
+  dialog.id = "launcher-update-dialog";
+  dialog.className = "cobble-dialog";
+  const title = document.createElement("h2");
+  title.textContent = translate(updateInstalled ? "launcherRestart" : "launcherAvailable");
+  const details = document.createElement("p");
+  details.className = "cobble-dialog-message";
+  details.style.maxHeight = "35vh";
+  details.style.overflowY = "auto";
+  details.textContent = pendingUpdate ? `${launcherVersion} → ${pendingUpdate.version}\n\n${pendingUpdate.body || ""}` : "";
+  const progress = document.createElement("progress");
+  progress.style.width = "100%";
+  progress.hidden = true;
+  const status = document.createElement("p");
+  status.setAttribute("role", "status");
+  const actions = document.createElement("div");
+  actions.className = "cobble-dialog-actions";
+  const later = document.createElement("button");
+  later.className = "cobble-dialog-secondary";
+  later.textContent = translate("launcherLater");
+  const install = document.createElement("button");
+  install.className = "cobble-dialog-primary";
+  install.textContent = translate(updateInstalled ? "updateInstallRestart" : "updateNowButton");
+  later.onclick = () => dialog.close();
+  dialog.addEventListener("cancel", event => { if (updateInProgress) event.preventDefault(); });
+  dialog.addEventListener("close", () => dialog.remove());
+  install.onclick = async () => {
+    if (updateInProgress) return;
+    if (launchInProgress || gameStarted) { status.textContent = translate("launcherCloseGame"); return; }
+    if (loginInProgress || activeManualDownload || manualDownloadBusy) { status.textContent = translate("launcherFinishTasks"); return; }
+    updateInProgress = true;
+    refreshUpdateControls();
+    later.disabled = install.disabled = true;
     try {
-      const result = await window.cobble.downloadUpdate();
-
-      if (!result.success) {
-        throw new Error(
-          result.error || translate("updateErrorDownload")
-        );
+      if (!updateInstalled) {
+        let received = 0;
+        let total = 0;
+        progress.hidden = false;
+        progress.removeAttribute("value");
+        status.textContent = translate("launcherDownloading");
+        await pendingUpdate.downloadAndInstall(event => {
+          if (event.event === "Started") total = event.data.contentLength || 0;
+          if (event.event === "Progress") {
+            received += event.data.chunkLength;
+            if (total > 0) { progress.max = total; progress.value = Math.min(received, total); status.textContent = translate("updateDownloading").replace("{percent}", String(Math.min(100, Math.floor(received / total * 100)))); }
+          }
+          if (event.event === "Finished") { progress.removeAttribute("value"); status.textContent = translate("launcherInstalling"); }
+        });
+        updateInstalled = true;
+        pendingUpdate = null;
       }
+      status.textContent = translate("launcherRestart");
+      await relaunch();
     } catch (error) {
-      updateDownloading = false;
-      checkUpdatesButton.disabled = false;
-      setUpdateButtonText("updateNowButton");
-
-      console.error("[Updates] Erro no download:", error);
+      console.error("[Updater]", error);
+      status.textContent = translate(updateInstalled ? "launcherRestart" : "updateErrorDownload");
+      if (!updateInstalled) {
+        try { await pendingUpdate?.close(); } catch (_) {}
+        pendingUpdate = null;
+        install.textContent = translate("launcherCheckUpdates");
+        install.onclick = () => { dialog.close(); void checkLauncherUpdate(true); };
+      }
+    } finally {
+      updateInProgress = false;
+      later.disabled = install.disabled = false;
+      progress.hidden = true;
+      refreshUpdateControls();
     }
-  });
-
-  function refreshUpdateButtonLanguage() {
-  if (!checkUpdatesButton || !updateButtonLabel) return;
-
-  if (updateReadyToInstall) {
-    setUpdateButtonText("updateInstallRestart");
-  } else if (updateDownloading) {
-    // O progresso será atualizado pelo evento de download.
-    return;
-  } else {
-    setUpdateButtonText("updateNowButton");
-  }
+  };
+  actions.append(later, install);
+  dialog.append(title, details, progress, status, actions);
+  document.body.append(dialog);
+  dialog.showModal();
 }
 
-  // Verificação automática ao abrir o launcher.
-  window.cobble.checkForUpdates()
-    .then((result) => {
-      if (!result.success) {
-        console.error(
-          "[Updates] Erro na verificação:",
-          result.error
-        );
-        return;
-      }
-
-      if (result.updateAvailable) {
-        checkUpdatesButton.hidden = false;
-        checkUpdatesButton.disabled = false;
-        setUpdateButtonText("updateNowButton");
-      }
-    })
-    .catch((error) => {
-      console.error("[Updates] Erro na verificação automática:", error);
-    });
-}
+checkUpdatesButton?.addEventListener("click", openLauncherUpdate);
+settingsUpdateButton?.addEventListener("click", () => void checkLauncherUpdate(true));
+languageSelect?.addEventListener("change", () => { paintUpdateStatus(); refreshUpdateControls(); });
+void getVersion().then(version => { launcherVersion = version; paintUpdateStatus(); }).catch(console.error);
+refreshUpdateControls();
+setTimeout(() => void checkLauncherUpdate(), 2000);
 
 window.cobble.setLanguage(getCurrentLanguage());
 applyTranslations();

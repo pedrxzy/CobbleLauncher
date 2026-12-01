@@ -1,0 +1,59 @@
+name: Build release
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: cobble-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            bundles: appimage,deb
+          - os: windows-latest
+            bundles: nsis
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev libgtk-3-dev libxdo-dev
+      - run: npm ci
+      - name: Validate build configuration
+        shell: bash
+        env:
+          CLIENT_ID: ${{ vars.COBBLE_MICROSOFT_CLIENT_ID }}
+          SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          SIGNING_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          test -n "$CLIENT_ID" || { echo 'Missing COBBLE_MICROSOFT_CLIENT_ID repository variable'; exit 1; }
+          test -n "$SIGNING_KEY" || { echo 'Missing signing key'; exit 1; }
+          test -n "$SIGNING_PASSWORD" || { echo 'Missing signing password'; exit 1; }
+      - name: Build and upload draft
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          COBBLE_MICROSOFT_CLIENT_ID: ${{ vars.COBBLE_MICROSOFT_CLIENT_ID }}
+        with:
+          tagName: v__VERSION__
+          releaseName: CobbleLauncher __VERSION__
+          releaseBody: 'Download the installer for your operating system. See README for requirements and compatibility.'
+          releaseDraft: true
+          prerelease: false
+          uploadUpdaterJson: true
+          args: --bundles ${{ matrix.bundles }}

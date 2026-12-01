@@ -1,80 +1,28 @@
 {
   "name": "cobblelauncher",
-  "version": "1.2.0",
-  "description": "CobbleLauncher - Minecraft Launcher",
-  "main": "main.js",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
   "scripts": {
-    "start": "electron .",
-    "dist": "electron-builder --win nsis",
-    "dist:win": "electron-builder --win nsis",
-    "dist:linux": "electron-builder --linux AppImage --publish never",
-    "dist:deb": "electron-builder --linux deb --publish never"
-  },
-  "keywords": [],
-  "author": {
-    "name": "Zavira Studios",
-    "email": "zavirastudios@proton.me"
-  },
-  "license": "ISC",
-  "type": "commonjs",
-  "devDependencies": {
-    "electron": "^44.9.0",
-    "electron-builder": "26.18.0"
+    "dev": "vite",
+    "build": "vite build",
+    "tauri": "tauri",
+    "start": "tauri dev",
+    "typecheck": "vue-tsc --noEmit"
   },
   "dependencies": {
-    "adm-zip": "^0.6.1",
-    "electron-updater": "^6.8.11",
-    "eml-lib": "^2.7.4",
-    "prismarine-nbt": "^2.8.0",
+    "@tauri-apps/api": "^2.0.0",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "skinview3d": "^3.4.2",
-    "three": "^0.186.1"
+    "three": "^0.186.1",
+    "vue": "^3.5.0"
   },
-  "build": {
-    "appId": "com.cobblelauncher.app",
-    "productName": "CobbleLauncher",
-    "npmRebuild": false,
-    "directories": {
-      "output": "dist"
-    },
-    "files": [
-      "main.js",
-      "preload.js",
-      "renderer.js",
-      "index.html",
-      "style.css",
-      "assets/**/*",
-      "node_modules/**/*",
-      "package.json"
-    ],
-    "win": {
-      "icon": "build/icon.ico",
-      "target": "nsis"
-    },
-    "linux": {
-      "target": [
-        "AppImage"
-      ],
-      "category": "Game",
-      "icon": "build/icon.png",
-      "artifactName": "${productName}-${version}-${arch}.${ext}"
-    },
-    "nsis": {
-      "installerIcon": "build/icon.ico",
-      "uninstallerIcon": "build/icon.ico",
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true
-    },
-    "publish": [
-      {
-        "provider": "github",
-        "owner": "pedrxzy",
-        "repo": "CobbleLauncher"
-      }
-    ]
-  },
-  "allowScripts": {
-    "electron-winstaller@5.4.0": true
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.0.0",
+    "@vitejs/plugin-vue": "^5.2.0",
+    "typescript": "^5.7.0",
+    "vite": "^6.0.0",
+    "vue-tsc": "^2.2.0"
   }
 }

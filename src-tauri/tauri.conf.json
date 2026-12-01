@@ -1,0 +1,48 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "CobbleLauncher",
+  "version": "2.0.0",
+  "identifier": "com.cobblelauncher.alpha",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "CobbleLauncher",
+        "width": 1200,
+        "height": 800,
+        "minWidth": 800,
+        "minHeight": 600
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost; font-src 'self' data:"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico"
+    ],
+    "createUpdaterArtifacts": true,
+    "targets": [
+      "appimage",
+      "deb",
+      "nsis"
+    ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdCQ0ZDN0ZBQzZCQUEyMjUKUldRbG9yckcrc2ZQZXc2V0V2S2M5MythM3YzR01kamZuWjJlVGxmdWtTR0VTcUFiR0U4MU5JOGUK",
+      "endpoints": [
+        "https://github.com/pedrxzy/CobbleLauncher/releases/latest/download/latest.json"
+      ]
+    }
+  },
+  "mainBinaryName": "cobblelauncher"
+}
