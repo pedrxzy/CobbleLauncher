@@ -48,7 +48,7 @@ Updates are cryptographically signed and verified before installation.
 
 Automatic updates are supported on Windows and Linux AppImage installations. DEB users should update using the appropriate package installation method.
 
-## Development (Arch Linux / CachyOS)
+## Development (Arch Linux)
 
 ```sh
 sudo pacman -Syu --needed base-devel rustup nodejs npm webkit2gtk-4.1 gtk3 openssl curl wget file libappindicator-gtk3 librsvg
