@@ -48,6 +48,7 @@ const translations = {
     saveSettings: "Salvar configurações",
     gameFolder: "Pasta dos jogos",
     openGameFolder: "Abrir pasta dos jogos",
+    openInstanceFolder: "Abrir pasta",
     cancel: "Cancelar",
     deleteSkin: "Excluir skin?",
     maxRamHint: "O mínimo será configurado automaticamente em 512 MB. Não reserve toda a RAM do computador para o jogo.",
@@ -206,6 +207,10 @@ const translations = {
     versionsHeading: "Suas versões",
     versionsDescription: "Cada perfil tem sua própria pasta e configuração.",
     installationName: "Nome da instalação",
+    importInstallation: "Importar instalação",
+    importCopy: "Importar cópia",
+    importCheck: "Confira a versão e o loader antes de importar. A pasta original será preservada.",
+    importFailed: "Não foi possível importar a instalação: ",
     installationNamePlaceholder: "Ex.: Meu Minecraft com mods",
     minecraftVersion: "Versão do Minecraft",
     modLoader: "Mod loader",
@@ -350,6 +355,7 @@ const translations = {
     saveSettings: "Save settings",
     gameFolder: "Game folder",
     openGameFolder: "Open game folder",
+    openInstanceFolder: "Open folder",
     cancel: "Cancel",
     deleteSkin: "Delete skin?",
     maxRamHint: "The minimum will be set automatically to 512 MB. Do not allocate all your computer's RAM to the game.",
@@ -508,6 +514,10 @@ const translations = {
     versionsHeading: "Your versions",
     versionsDescription: "Each profile has its own folder and configuration.",
     installationName: "Installation name",
+    importInstallation: "Import installation",
+    importCopy: "Import copy",
+    importCheck: "Check the version and loader before importing. The original folder will be preserved.",
+    importFailed: "Could not import installation: ",
     installationNamePlaceholder: "E.g., My Minecraft with mods",
     minecraftVersion: "Minecraft version",
     modLoader: "Mod loader",
@@ -647,6 +657,7 @@ const translations = {
     saveSettings: "Guardar configuración",
     gameFolder: "Carpeta de juegos",
     openGameFolder: "Abrir carpeta de juegos",
+    openInstanceFolder: "Abrir carpeta",
     cancel: "Cancelar",
     deleteSkin: "¿Eliminar skin?",
     maxRamHint: "El mínimo se configurará automáticamente en 512 MB. No asignes toda la RAM del ordenador al juego.",
@@ -805,6 +816,10 @@ const translations = {
     versionsHeading: "Tus versiones",
     versionsDescription: "Cada perfil tiene su propia carpeta y configuración.",
     installationName: "Nombre de la instalación",
+    importInstallation: "Importar instalación",
+    importCopy: "Importar copia",
+    importCheck: "Comprueba la versión y el cargador antes de importar. Se conservará la carpeta original.",
+    importFailed: "No se pudo importar la instalación: ",
     installationNamePlaceholder: "Ej.: Mi Minecraft con mods",
     minecraftVersion: "Versión de Minecraft",
     modLoader: "Cargador de mods",
@@ -1001,10 +1016,8 @@ if (openGameFolderButton) {
     try {
       await window.cobble.openGameFolder();
     } catch (error) {
-      console.error(
-        "[CobbleLauncher] Erro ao abrir a pasta dos jogos:",
-        error
-      );
+      console.error("[CobbleLauncher] Error opening game folder:", error);
+      showModNotice(friendlyError(error));
     }
   });
 }
@@ -1083,6 +1096,14 @@ const profileLoaderVersion = $("profile-loader-version");
 const loaderVersionGroup = $("loader-version-group");
 const profilesList = $("profiles-list");
 const saveProfileButton = $("save-profile");
+const chooseImportButton = $("choose-import-folder");
+const importSourceHint = $("import-source-hint");
+let importSource = "";
+let importBusy = false;
+function clearImportMode() {
+  importSource = "";
+  if (importSourceHint) { importSourceHint.hidden = true; importSourceHint.textContent = ""; }
+}
 const cancelProfileButton = $("cancel-profile");
 
 // Configurações
@@ -1921,10 +1942,23 @@ function renderProfiles() {
     });
 
 
+    const folderButton = document.createElement("button");
+    folderButton.type = "button";
+    folderButton.className = "secondary-button";
+    folderButton.textContent = translate("openInstanceFolder");
+    folderButton.addEventListener("click", async () => {
+      try {
+        await window.cobble.openGameFolder(profile.id);
+      } catch (error) {
+        showModNotice(friendlyError(error));
+      }
+    });
+
   actions.append(
     editButton,
     selectButton,
     manageModsButton,
+    folderButton,
     deleteButton
 );
 
@@ -1969,6 +2003,8 @@ async function loadProfiles() {
 }
 
 function resetProfileForm() {
+  if (importBusy) return;
+  clearImportMode();
   profileForm?.reset();
 
   if (profileId) profileId.value = "";
@@ -1988,6 +2024,8 @@ function resetProfileForm() {
 }
 
 function editProfile(id) {
+  if (importBusy) return;
+  clearImportMode();
   const profile = getProfile(id);
   if (!profile) return;
 
@@ -2152,6 +2190,39 @@ profileVersion?.addEventListener("change", () => {
   loadLoaderVersions();
 });
 
+chooseImportButton?.addEventListener("click", async () => {
+  if (importBusy || saveProfileButton.disabled) return;
+  chooseImportButton.disabled = true;
+  try {
+    const info = await window.cobble.chooseImportFolder();
+    if (!info) return;
+    resetProfileForm();
+    importSource = info.path;
+    profileName.value = info.name;
+    profileVersion.value = "";
+    profileLoader.value = "vanilla";
+    if (info.detected) {
+      profileVersion.value = info.detected.minecraftVersion;
+      profileLoader.value = info.detected.loader;
+    }
+    updateLoaderFields();
+    await loadLoaderVersions(info.detected?.loaderVersion || "");
+    if (info.detected?.loaderVersion && profileLoader.value === info.detected.loader && profileVersion.value === info.detected.minecraftVersion) {
+      const detected = info.detected.loaderVersion;
+      if (![...profileLoaderVersion.options].some(o => o.value === detected)) profileLoaderVersion.add(new Option(detected, detected));
+      profileLoaderVersion.value = detected;
+    }
+    saveProfileButton.textContent = translate("importCopy");
+    cancelProfileButton.hidden = false;
+    importSourceHint.textContent = `${info.path} — ${translate("importCheck")}`;
+    importSourceHint.hidden = false;
+    profileName.focus();
+  } catch (error) {
+    console.error("[Import]", error);
+    showModNotice(translate("importFailed") + String(error));
+  } finally { chooseImportButton.disabled = false; }
+});
+
 cancelProfileButton?.addEventListener("click", resetProfileForm);
 
 profileForm?.addEventListener("submit", async (event) => {
@@ -2180,10 +2251,16 @@ profileForm?.addEventListener("submit", async (event) => {
     javaPath: current?.javaPath ?? ""
   };
 
+  if (importBusy) return;
+  const source = importSource;
   saveProfileButton.disabled = true;
+  chooseImportButton.disabled = true;
+  if (source) importBusy = true;
 
   try {
-    const saved = await window.cobble.saveProfile(data);
+    const saved = source
+      ? await window.cobble.importProfile({ ...data, source })
+      : await window.cobble.saveProfile(data);
 
     await loadProfiles();
 
@@ -2191,6 +2268,7 @@ profileForm?.addEventListener("submit", async (event) => {
     if (modsProfile) modsProfile.value = saved.id;
     if (settingsProfile) settingsProfile.value = saved.id;
 
+    importBusy = false;
     resetProfileForm();
 
     setStatus(
@@ -2198,11 +2276,14 @@ profileForm?.addEventListener("submit", async (event) => {
 );
   } catch (error) {
     console.error("[Perfis] Erro ao salvar:", error);
+    if (source) showModNotice(translate("importFailed") + String(error));
 
     setStatus(
       `Não foi possível salvar a instalação: ${friendlyError(error)}`
     );
   } finally {
+    importBusy = false;
+    chooseImportButton.disabled = false;
     saveProfileButton.disabled = false;
   }
 });
@@ -2454,6 +2535,8 @@ function showModsMessage(message) {
 }
 
 
+let refreshVisibleContent = async () => {};
+
 async function renderModResults(mods) {
   if (!modsResults) return;
 
@@ -2465,28 +2548,39 @@ async function renderModResults(mods) {
   const selectedWorld = $("datapack-search-world")?.value;
   const renderRequest = modsSearchRequest;
 
-  let identities = {};
-  if (["mod", "resourcepack", "shader", "datapack"].includes(selectedCategory) &&
-      selectedProfileId && (selectedCategory !== "datapack" || selectedWorld) && window.cobble?.identifyContent) {
+  const isCurrent = () => selectedProfileId === modsProfile?.value &&
+    selectedCategory === modsCategory && selectedPlatform === modsPlatform &&
+    renderRequest === modsSearchRequest &&
+    (selectedCategory !== "datapack" || selectedWorld === $("datapack-search-world")?.value);
+  const canIdentify = ["mod", "resourcepack", "shader", "datapack"].includes(selectedCategory) &&
+    selectedProfileId && (selectedCategory !== "datapack" || selectedWorld) && window.cobble?.identifyContent;
+  const cards = new Map();
+  let refreshRevision = 0;
+  async function identify() {
+    if (!canIdentify) return {};
+    return await window.cobble.identifyContent({
+      profileId: selectedProfileId, category: selectedCategory, worldId: selectedWorld,
+      platform: selectedPlatform,
+      hits: mods.map(({id,title,slug}) => ({id:String(id),title,slug}))
+    }) || {};
+  }
+  function identityFor(identities, id) {
+    return Object.prototype.hasOwnProperty.call(identities, String(id)) ? identities[String(id)] : null;
+  }
+  async function refresh() {
+    if (!isCurrent() || !canIdentify) return;
+    const revision = ++refreshRevision;
     try {
-      identities = await window.cobble.identifyContent({
-        profileId: selectedProfileId, category: selectedCategory, worldId: selectedWorld,
-        platform: selectedPlatform,
-        hits: mods.map(({id,title,slug}) => ({id:String(id),title,slug}))
-      }) || {};
-    } catch (error) { console.error("[Content V3]",error); }
+      const identities = await identify();
+      if (!isCurrent() || revision !== refreshRevision) return;
+      for (const [id, update] of cards) update(identityFor(identities, id));
+    } catch (error) { console.error("[Content V3 refresh]", error); }
   }
-
-  // Evita exibir resultados antigos se o perfil ou a categoria mudar.
-  if (
-    selectedProfileId !== modsProfile?.value ||
-    selectedCategory !== modsCategory ||
-    selectedPlatform !== modsPlatform ||
-    renderRequest !== modsSearchRequest ||
-    (selectedCategory === "datapack" && selectedWorld !== $("datapack-search-world")?.value)
-  ) {
-    return;
-  }
+  let identities = {};
+  try { identities = await identify(); }
+  catch (error) { console.error("[Content V3]", error); }
+  if (!isCurrent()) return;
+  refreshVisibleContent = refresh;
 
   for (const mod of mods) {
     const card = document.createElement("article");
@@ -2538,36 +2632,33 @@ formatModDownloads(mod.downloads);
 
 const isModpack = selectedCategory === "modpack";
 
-const identity = Object.prototype.hasOwnProperty.call(identities,String(mod.id)) ? identities[String(mod.id)] : null;
-const isInstalled = identity?.status === "installed";
-if (identity?.status === "possible") {
-  const hint = document.createElement("p");
-  hint.className = "mod-meta";
-  hint.textContent = `${translate("possibleDuplicate")} · ${identity.filename}`;
-  details.appendChild(hint);
-}
-if (isInstalled) {
-  const hint = document.createElement("p");
-  hint.className = "mod-meta";
-  const source = identity.source === "modrinth" ? "Modrinth" : identity.source === "curseforge" ? "CurseForge" : "";
-  hint.textContent = [identity.enabled === false ? translate("installedDisabled") : translate("downloaded"), source, identity.filename].filter(Boolean).join(" · ");
-  details.appendChild(hint);
-}
-
+    const hint = document.createElement("p");
+    hint.className = "mod-meta";
+    hint.hidden = true;
+    details.appendChild(hint);
+    let installed = false;
+    let pending = false;
+    function paintButton() {
+      addButton.textContent = translate(installed ? "downloaded" : isModpack ? "install" : "download");
+      addButton.classList.toggle("downloaded", installed);
+      addButton.disabled = installed || pending;
+      addButton.setAttribute("aria-label", `${mod.title} — ${addButton.textContent}`);
+    }
     function setDownloadedState() {
-      addButton.textContent = translate("downloaded");
-      addButton.classList.add("downloaded");
-      addButton.disabled = true;
-      addButton.setAttribute("aria-label", `${mod.title} — ${translate("downloaded")}`);
+      installed = true;
+      paintButton();
     }
-
-    if (isInstalled) {
-      setDownloadedState();
-    } else {
-      addButton.textContent = isModpack
-  ? translate("install")
-  : translate("download");
+    function updateIdentity(identity) {
+      installed = identity?.status === "installed";
+      const source = identity?.source === "modrinth" ? "Modrinth" : identity?.source === "curseforge" ? "CurseForge" : "";
+      hint.textContent = installed
+        ? [identity.enabled === false ? translate("installedDisabled") : translate("downloaded"), source, identity.filename].filter(Boolean).join(" · ")
+        : identity?.status === "possible" ? `${translate("possibleDuplicate")} · ${identity.filename}` : "";
+      hint.hidden = !hint.textContent;
+      paintButton();
     }
+    cards.set(String(mod.id), updateIdentity);
+    updateIdentity(identityFor(identities, mod.id));
 
     addButton.addEventListener("click", async () => {
       if (addButton.disabled || renderRequest !== modsSearchRequest || selectedProfileId !== modsProfile?.value || selectedCategory !== modsCategory || selectedPlatform !== modsPlatform || (selectedCategory === "datapack" && selectedWorld !== $("datapack-search-world")?.value)) return;
@@ -2592,7 +2683,8 @@ if (isInstalled) {
       const categoryAtClick = modsCategory;
       const profileIdAtClick = profile.id;
 
-      addButton.disabled = true;
+      pending = true;
+      paintButton();
 
       modsSearchStatus.textContent = isModpack
   ? translate("preparingModpack").replace("{name}", mod.title)
@@ -2653,19 +2745,8 @@ const result = await installFunction(
   .replace("{filename}", result.filename)
   .replace("{profile}", profile.name);
 
-        // Só marca como baixado se ainda estivermos no mesmo perfil
-// e na mesma categoria em que a instalação começou.
-if (
-  modsProfile?.value === profileIdAtClick &&
-  modsCategory === categoryAtClick &&
-  selectedPlatform === modsPlatform &&
-  (categoryAtClick !== "datapack" || worldId === $("datapack-search-world")?.value)
-) {
-  setDownloadedState();
-  scheduleModsSearch(false);
-} else {
-  addButton.disabled = false;
-}
+        if (isCurrent()) setDownloadedState();
+        await refreshVisibleContent();
 
 } catch (error) {
   console.error("[Instalação de mod]", error);
@@ -2673,7 +2754,7 @@ if (
   const errorMessage = String(error?.message || error || "");
 
   if (isDuplicateContentError(error)) {
-    scheduleModsSearch(true);
+    await refreshVisibleContent();
     modsSearchStatus.textContent =
       translate("modAlreadyInstalled");
 
@@ -2686,7 +2767,7 @@ if (
     showModNotice(translate("contentVersionConflict"), translate("installFailedTitle"));
     addButton.disabled = false;
   } else if (
-    modsPlatform === "curseforge" &&
+    selectedPlatform === "curseforge" &&
     categoryAtClick === "mod"
   ) {
     modsSearchStatus.textContent =
@@ -2741,23 +2822,18 @@ if (!matchingMod) {
   return;
 }
 
-await window.cobble.installModrinthContent({
+const fallbackResult = await window.cobble.installModrinthContent({
   projectId: matchingMod.id,
   category: "mod",
   profileId: profileIdAtClick
 });
 
+            if (fallbackResult?.canceled) return;
             modsSearchStatus.textContent =
               translate("modrinthInstallSuccess");
 
-            if (
-              modsProfile?.value === profileIdAtClick &&
-              modsCategory === categoryAtClick
-            ) {
-              setDownloadedState();
-            }
-
-            scheduleModsSearch(true);
+            if (isCurrent()) setDownloadedState();
+            await refreshVisibleContent();
           } catch (fallbackError) {
             console.error(
               "[Instalação pelo Modrinth]",
@@ -2789,7 +2865,9 @@ showModNotice(
       .replace("{error}", friendlyError(error));
   }
 
-  addButton.disabled = false;
+} finally {
+  pending = false;
+  paintButton();
 }
     });
 
@@ -3678,7 +3756,7 @@ async function renderManagedMods(profileId) {
               enabled: !content.enabled
             });
 
-            scheduleModsSearch(true);
+            await refreshVisibleContent();
             if (isCurrent()) {
               await renderManagedMods(profileId);
             }
@@ -3729,7 +3807,7 @@ async function renderManagedMods(profileId) {
             enabled: content.enabled
           });
 
-          scheduleModsSearch(true);
+          await refreshVisibleContent();
           if (isCurrent()) {
             await renderManagedMods(profileId);
           }

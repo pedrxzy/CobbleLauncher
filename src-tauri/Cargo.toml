@@ -1,6 +1,6 @@
 [package]
 name = "cobblelauncher"
-version = "2.0.0"
+version = "2.0.1"
 edition = "2021"
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -24,6 +24,7 @@ keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "sy
 lighty-event = "=26.11.0"
 sysinfo = { version = "0.37", default-features = false, features = ["system"] }
 tauri-plugin-process = "2"
+tauri-plugin-dialog = "2"
 
 [profile.release]
 opt-level = 3

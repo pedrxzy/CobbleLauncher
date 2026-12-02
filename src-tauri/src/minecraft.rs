@@ -1,8 +1,166 @@
 use lighty_launcher::prelude::*;
-use std::path::PathBuf;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+// The full UUID remains the game ID even when the folder is renamed.
+fn old_folder(id: &str) -> Result<String, String> {
+    let uuid = uuid::Uuid::parse_str(id).map_err(|_| "Invalid profile ID".to_string())?;
+    Ok(format!("profile-{uuid}"))
+}
+
+fn folder_present(path: &Path) -> Result<bool, String> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => Ok(true),
+        Ok(_) => Err(format!("Unsafe instance directory: {}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+pub fn folder_base(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() || c == '.' {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+        if out.len() >= 48 {
+            break;
+        }
+    }
+    let out = out.trim_matches(['-', '.']);
+    if out.is_empty() {
+        return "instance".into();
+    }
+    let stem = out.split('.').next().unwrap_or_default();
+    if matches!(
+        stem,
+        "con"
+            | "prn"
+            | "aux"
+            | "nul"
+            | "com1"
+            | "com2"
+            | "com3"
+            | "com4"
+            | "com5"
+            | "com6"
+            | "com7"
+            | "com8"
+            | "com9"
+            | "lpt1"
+            | "lpt2"
+            | "lpt3"
+            | "lpt4"
+            | "lpt5"
+            | "lpt6"
+            | "lpt7"
+            | "lpt8"
+            | "lpt9"
+    ) {
+        return format!("game-{}", out);
+    }
+    out.into()
+}
+
+pub fn choose_folder(id: &str, name: &str, reserved: &[String]) -> Result<String, String> {
+    let uuid = uuid::Uuid::parse_str(id).map_err(|_| "Invalid profile ID".to_string())?;
+    let suffix = uuid.simple().to_string();
+    let base = folder_base(name);
+    let parent = data_directory().join("instances");
+    for len in [8, 12, 16, 32] {
+        let slug = format!("{}-{}", base, &suffix[..len]);
+        if reserved.iter().any(|s| s.eq_ignore_ascii_case(&slug)) {
+            continue;
+        }
+        match fs::symlink_metadata(parent.join(&slug)) {
+            Ok(_) => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(slug),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Err("No unused instance folder name available".into())
+}
+
+fn folder_paths(id: &str, slug: &str) -> Result<(PathBuf, PathBuf), String> {
+    let old = old_folder(id)?;
+    let uuid = uuid::Uuid::parse_str(id).map_err(|_| "Invalid profile ID".to_string())?;
+    let suffix = uuid.simple().to_string();
+    let slug = if slug.is_empty() { old.as_str() } else { slug };
+    if slug != old
+        && !(slug.len() <= 90
+            && slug
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.')
+            && !slug.starts_with('.')
+            && [8, 12, 16, 32]
+                .iter()
+                .any(|&n| slug.ends_with(format!("-{}", &suffix[..n]).as_str())))
+    {
+        return Err("Invalid instance folder name".into());
+    }
+    let parent = data_directory().join("instances");
+    Ok((parent.join(&old), parent.join(slug)))
+}
+
+// Read-only resolution also handles a crash between saving the new slug and moving the old folder.
+pub fn instance_directory(id: &str, slug: &str) -> Result<PathBuf, String> {
+    let (old, target) = folder_paths(id, slug)?;
+    if old == target {
+        folder_present(&old)?;
+        return Ok(old);
+    }
+    let old_exists = folder_present(&old)?;
+    let target_exists = folder_present(&target)?;
+    if old_exists && target_exists {
+        return Err(format!(
+            "Conflicting instance directories: {} and {}",
+            old.display(),
+            target.display()
+        ));
+    }
+    Ok(if old_exists { old } else { target })
+}
+
+// Only called while the profile lock is held, and not during a launcher-managed game.
+pub fn prepare_instance_directory(id: &str, slug: &str) -> Result<PathBuf, String> {
+    let (old, target) = folder_paths(id, slug)?;
+    let current = instance_directory(id, slug)?;
+    if current == old && old != target {
+        // The destination was checked above; never merge existing directories.
+        fs::rename(&old, &target).map_err(|e| {
+            format!(
+                "Could not migrate {} to {}: {}",
+                old.display(),
+                target.display(),
+                e
+            )
+        })?;
+    } else {
+        fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+    }
+    Ok(target)
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use super::*;
+    #[test]
+    fn folder_names_are_portable() {
+        assert_eq!(folder_base("Fabric 1.21.1"), "fabric-1.21.1");
+        assert_eq!(folder_base("../A/B: Test?"), "a-b-test");
+        assert_eq!(folder_base("..."), "instance");
+        assert_eq!(folder_base("CON.test"), "game-con.test");
+        assert!(folder_base(&"a".repeat(100)).len() <= 48);
+    }
+}
 
 pub fn build_instance(
     id: &str,
+    folder_slug: &str,
     minecraft_version: &str,
     loader: &str,
     loader_version: &str,
@@ -22,7 +180,7 @@ pub fn build_instance(
 
     let mut instance = VersionBuilder::new(&name, loader_type, loader_version, minecraft_version);
 
-    instance.game_dirs = AppState::data_dir().join("instances").join(&name);
+    instance.game_dirs = instance_directory(id, folder_slug)?;
 
     instance.runtime_dir = instance.game_dirs.clone();
 
@@ -37,11 +195,12 @@ pub fn data_directory() -> PathBuf {
 
 pub async fn get_instance_metadata(
     id: &str,
+    folder_slug: &str,
     minecraft_version: &str,
     loader: &str,
     loader_version: &str,
 ) -> Result<serde_json::Value, String> {
-    let instance = build_instance(id, minecraft_version, loader, loader_version)?;
+    let instance = build_instance(id, folder_slug, minecraft_version, loader, loader_version)?;
 
     let metadata = instance.get_metadata().await.map_err(|e| e.to_string())?;
 
@@ -60,6 +219,7 @@ pub async fn get_instance_metadata(
 
 pub async fn install_instance(
     id: &str,
+    folder_slug: &str,
     minecraft_version: &str,
     loader: &str,
     loader_version: &str,
@@ -67,7 +227,7 @@ pub async fn install_instance(
     use lighty_launcher::java::jre_downloader::{find_java_binary, jre_download};
     use lighty_launcher::launch::Installer;
 
-    let instance = build_instance(id, minecraft_version, loader, loader_version)?;
+    let instance = build_instance(id, folder_slug, minecraft_version, loader, loader_version)?;
 
     let metadata = instance.get_metadata().await.map_err(|e| e.to_string())?;
 
@@ -112,6 +272,7 @@ pub async fn install_instance(
 pub async fn launch_instance(
     app: &tauri::AppHandle,
     id: &str,
+    folder_slug: &str,
     minecraft_version: &str,
     loader: &str,
     loader_version: &str,
@@ -127,7 +288,7 @@ pub async fn launch_instance(
         return Err("Invalid RAM allocation".into());
     }
 
-    let mut instance = build_instance(id, minecraft_version, loader, loader_version)?;
+    let mut instance = build_instance(id, folder_slug, minecraft_version, loader, loader_version)?;
 
     std::fs::create_dir_all(&instance.runtime_dir).map_err(|e| e.to_string())?;
 

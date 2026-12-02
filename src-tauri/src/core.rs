@@ -139,6 +139,30 @@ fn store(app: &AppHandle, list: &[Value]) -> Result<()> {
     // rename is atomic on Linux; Windows replacement semantics must be tested.
     fs::rename(tmp, path).map_err(err)
 }
+fn migrate_profile_folders(app: &AppHandle, list: &mut [Value]) -> Result<()> {
+    let mut reserved: Vec<String> = list.iter().map(|p| text(p, "slug")).collect();
+    let mut changed = false;
+    for profile in list.iter_mut() {
+        let id = text(profile, "id");
+        let legacy = format!("profile-{}", uuid::Uuid::parse_str(&id).map_err(err)?);
+        let slug = text(profile, "slug");
+        if slug.is_empty() || slug == legacy {
+            let next = crate::minecraft::choose_folder(&id, &text(profile, "name"), &reserved)?;
+            reserved.push(next.clone());
+            profile["slug"] = json!(next);
+            changed = true;
+        }
+    }
+    // Persist first. A failed move never makes the old directory unreachable.
+    if changed {
+        store(app, list)?;
+    }
+    for profile in list.iter() {
+        crate::minecraft::prepare_instance_directory(&text(profile, "id"), &text(profile, "slug"))?;
+    }
+    Ok(())
+}
+
 async fn save_profile(app: &AppHandle, state: &State, input: Value) -> Result<Value> {
     let name = text(&input, "name");
     if name.is_empty() || name.chars().count() > 60 {
@@ -163,6 +187,10 @@ async fn save_profile(app: &AppHandle, state: &State, input: Value) -> Result<Va
     if manual {
         validate_java(&java)?;
     }
+    let _launch_guard = state
+        .launching
+        .try_lock()
+        .map_err(|_| "Close Minecraft first")?;
     let _guard = state.profiles.lock().await;
     let mut list = profiles(app)?;
     let id = text(&input, "id");
@@ -174,19 +202,248 @@ async fn save_profile(app: &AppHandle, state: &State, input: Value) -> Result<Va
         .as_ref()
         .map(|p| text(p, "id"))
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let slug = old
-        .as_ref()
-        .map(|p| text(p, "slug"))
-        .unwrap_or_else(|| format!("profile-{id}"));
+    let mut moved: Option<(PathBuf, PathBuf)> = None;
+    let slug = if let Some(ref previous) = old {
+        let previous_slug = text(previous, "slug");
+        let previous_name = text(previous, "name");
+        if crate::minecraft::folder_base(&previous_name) != crate::minecraft::folder_base(&name) {
+            let reserved: Vec<String> = list.iter().map(|p| text(p, "slug")).collect();
+            let next = crate::minecraft::choose_folder(&id, &name, &reserved)?;
+            let source = crate::minecraft::prepare_instance_directory(&id, &previous_slug)?;
+            let target = source
+                .parent()
+                .ok_or("Invalid instance directory")?
+                .join(&next);
+            match fs::symlink_metadata(&target) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(err(e)),
+                Ok(_) => return Err("Destination folder already exists".into()),
+            }
+            fs::rename(&source, &target).map_err(err)?;
+            moved = Some((source, target));
+            next
+        } else {
+            previous_slug
+        }
+    } else {
+        let reserved: Vec<String> = list.iter().map(|p| text(p, "slug")).collect();
+        let next = crate::minecraft::choose_folder(&id, &name, &reserved)?;
+        crate::minecraft::prepare_instance_directory(&id, &next)?;
+        next
+    };
     let profile = json!({"id":id,"name":name,"slug":slug,"minecraftVersion":version,"loader":l,"loaderVersion":if l=="vanilla" { "" } else { &lv },"maxRam":ram,"javaMode":if manual{"manual"}else{"auto"},"javaPath":java,"modpack":old.as_ref().map(|p|p["modpack"].clone()).unwrap_or(Value::Null)});
     if let Some(i) = idx {
         list[i] = profile.clone();
     } else {
         list.push(profile.clone());
     }
-    store(app, &list)?;
+    if let Err(e) = store(app, &list) {
+        if let Some((source, target)) = moved {
+            match fs::symlink_metadata(&source) {
+                Err(check) if check.kind() == std::io::ErrorKind::NotFound => {
+                    if let Err(rollback) = fs::rename(&target, &source) {
+                        return Err(format!(
+                            "{e}; rollback failed: {rollback}. Instance data remains at {}",
+                            target.display()
+                        ));
+                    }
+                }
+                _ => {
+                    return Err(format!(
+                        "{e}; rollback blocked. Instance data remains at {}",
+                        target.display()
+                    ))
+                }
+            }
+        }
+        return Err(e);
+    }
     Ok(profile)
 }
+
+// Imports a copy, never moves or deletes the source installation.
+fn import_source(path: &str) -> Result<PathBuf> {
+    let path = PathBuf::from(path);
+    if !path.is_absolute() {
+        return Err("Select an absolute folder path".into());
+    }
+    let meta = fs::symlink_metadata(&path).map_err(err)?;
+    if !meta.is_dir() || meta.file_type().is_symlink() {
+        return Err("Invalid source folder".into());
+    }
+    let path = fs::canonicalize(path).map_err(err)?;
+    if ![
+        "options.txt",
+        "versions",
+        "mods",
+        "saves",
+        "config",
+        "resourcepacks",
+    ]
+    .iter()
+    .any(|n| path.join(n).exists())
+    {
+        return Err("This does not look like a Minecraft installation".into());
+    }
+    Ok(path)
+}
+fn inspect_import(path: &str) -> Result<Value> {
+    let source = import_source(path)?;
+    let mut base = Vec::<String>::new();
+    let mut modded = Vec::<(String, String, String)>::new();
+    if let Ok(entries) = fs::read_dir(source.join("versions")) {
+        for entry in entries {
+            let entry = entry.map_err(err)?;
+            if !entry.file_type().map_err(err)?.is_dir() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let mut recognized = false;
+            for (prefix, kind) in [("fabric-loader-", "fabric"), ("quilt-loader-", "quilt")] {
+                if let Some(rest) = name.strip_prefix(prefix) {
+                    recognized = true;
+                    if let Some((lv, mc)) = rest.split_once('-') {
+                        if token(lv) && token(mc) {
+                            modded.push((mc.into(), kind.into(), lv.into()));
+                        }
+                    }
+                }
+            }
+            if !recognized
+                && name.chars().next().is_some_and(|c| c.is_ascii_digit())
+                && token(&name)
+            {
+                base.push(name);
+            }
+        }
+    }
+    let detected = if modded.len() == 1 {
+        modded.pop()
+    } else if modded.is_empty()
+        && base.len() == 1
+        && !source.join("mods").exists()
+        && !source.join(".fabric").exists()
+    {
+        Some((base.remove(0), "vanilla".into(), String::new()))
+    } else {
+        None
+    };
+    Ok(
+        json!({"path":source.to_str().ok_or("Invalid folder encoding")?,
+        "name":source.file_name().and_then(|n| n.to_str()).unwrap_or("Imported").chars().take(60).collect::<String>(),
+        "detected":detected.map(|(mc,l,lv)| json!({"minecraftVersion":mc,"loader":l,"loaderVersion":lv}))}),
+    )
+}
+fn copy_import_tree(source: &std::path::Path, dest: &std::path::Path, root: bool) -> Result<()> {
+    for entry in fs::read_dir(source).map_err(err)? {
+        let entry = entry.map_err(err)?;
+        let name = entry.file_name();
+        if root
+            && [
+                "assets",
+                "libraries",
+                "runtime",
+                "versions",
+                "bin",
+                "downloads",
+                ".cache",
+                ".fabric",
+                "logs",
+                "crash-reports",
+                "debug",
+                "usercache.json",
+                "launcher_accounts.json",
+                "launcher_profiles.json",
+                "launcher_msa_credentials.bin",
+                ".cobble-content.json",
+            ]
+            .iter()
+            .any(|n| name.to_string_lossy().eq_ignore_ascii_case(n))
+        {
+            continue;
+        }
+        let kind = entry.file_type().map_err(err)?;
+        let target = dest.join(&name);
+        if kind.is_symlink() {
+            return Err(format!(
+                "Symbolic link in source: {}",
+                entry.path().display()
+            ));
+        }
+        if kind.is_dir() {
+            fs::create_dir(&target).map_err(err)?;
+            copy_import_tree(&entry.path(), &target, false)?;
+        } else if kind.is_file() {
+            fs::copy(entry.path(), target).map_err(err)?;
+        } else {
+            return Err("Unsupported file in source folder".into());
+        }
+    }
+    Ok(())
+}
+async fn import_profile(app: &AppHandle, state: &State, input: Value) -> Result<Value> {
+    let source = import_source(&text(&input, "source"))?;
+    let name = text(&input, "name");
+    let version = text(&input, "minecraftVersion");
+    let l = text(&input, "loader");
+    let lv = text(&input, "loaderVersion");
+    if name.is_empty()
+        || name.chars().count() > 60
+        || !loader(&l)
+        || (l != "vanilla" && (!token(&lv) || lv.len() > 50))
+    {
+        return Err("Invalid installation details".into());
+    }
+    validate_version(state, &version).await?;
+    let _launch = state
+        .launching
+        .try_lock()
+        .map_err(|_| "Close Minecraft first")?;
+    let _profiles = state.profiles.lock().await;
+    let mut list = profiles(app)?;
+    let parent = crate::minecraft::data_directory().join("instances");
+    fs::create_dir_all(&parent).map_err(err)?;
+    let meta = fs::symlink_metadata(&parent).map_err(err)?;
+    if !meta.is_dir() || meta.file_type().is_symlink() {
+        return Err("Unsafe instances directory".into());
+    }
+    let parent = fs::canonicalize(parent).map_err(err)?;
+    if parent.starts_with(&source) {
+        return Err("Select an individual Minecraft installation, not its parent folder".into());
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    let reserved: Vec<String> = list.iter().map(|p| text(p, "slug")).collect();
+    let slug = crate::minecraft::choose_folder(&id, &name, &reserved)?;
+    let target = parent.join(&slug);
+    let temp = tempfile::Builder::new()
+        .prefix(".import-")
+        .tempdir_in(&parent)
+        .map_err(err)?;
+    let stage = temp.path().join("data");
+    fs::create_dir(&stage).map_err(err)?;
+    let copy_stage = stage.clone();
+    tauri::async_runtime::spawn_blocking(move || copy_import_tree(&source, &copy_stage, true))
+        .await
+        .map_err(err)??;
+    match fs::symlink_metadata(&target) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(err(e)),
+        Ok(_) => return Err("Destination already exists".into()),
+    }
+    fs::rename(&stage, &target).map_err(err)?;
+    let ram = 4096u64.min(max_allowed_ram());
+    let profile = json!({"id":id,"name":name,"slug":slug,"minecraftVersion":version,"loader":l,"loaderVersion":if l=="vanilla" {""} else {&lv},"maxRam":ram,"javaMode":"auto","javaPath":"","modpack":null});
+    list.push(profile.clone());
+    if let Err(e) = store(app, &list) {
+        // Leave the imported copy available for recovery if saving fails.
+        return Err(format!(
+            "{e}; imported copy remains at {}",
+            target.display()
+        ));
+    }
+    Ok(profile)
+}
+
 fn validate_java(s: &str) -> Result<Value> {
     let p = PathBuf::from(s);
     let expected = if cfg!(windows) { "java.exe" } else { "java" };
@@ -432,20 +689,111 @@ pub async fn dispatch(
             Ok(Value::Null)
         }
         "get-profiles" => {
+            let launch_guard = state.launching.try_lock().ok();
             let _g = state.profiles.lock().await;
-            Ok(json!(profiles(&app)?))
+            let mut list = profiles(&app)?;
+            if launch_guard.is_some() {
+                migrate_profile_folders(&app, &mut list)?;
+            }
+            Ok(json!(list))
         }
         "save-profile" => save_profile(&app, &state, input).await,
+        "choose-import-folder" => {
+            use tauri_plugin_dialog::DialogExt;
+            let handle = app.clone();
+            let selected = tauri::async_runtime::spawn_blocking(move || {
+                handle.dialog().file().blocking_pick_folder()
+            })
+            .await
+            .map_err(err)?;
+            match selected {
+                Some(path) => inspect_import(
+                    path.into_path()
+                        .map_err(err)?
+                        .to_str()
+                        .ok_or("Invalid folder encoding")?,
+                ),
+                None => Ok(Value::Null),
+            }
+        }
+        "import-profile" => import_profile(&app, &state, input).await,
         "delete-profile" => {
+            let _launch_guard = state
+                .launching
+                .try_lock()
+                .map_err(|_| "Close Minecraft first")?;
             let _g = state.profiles.lock().await;
             let mut list = profiles(&app)?;
             let id = input.as_str().ok_or("ID inválido")?;
-            let before = list.len();
-            list.retain(|p| p["id"].as_str() != Some(id));
-            if list.len() == before {
-                return Err("Perfil não encontrado".into());
+            let index = list
+                .iter()
+                .position(|p| p["id"].as_str() == Some(id))
+                .ok_or("Perfil não encontrado")?;
+            let path = crate::minecraft::instance_directory(id, &text(&list[index], "slug"))?;
+            let parent = crate::minecraft::data_directory().join("instances");
+            if path.parent() != Some(parent.as_path()) {
+                return Err("Unsafe instance directory".into());
             }
-            store(&app, &list)?;
+            for (i, other) in list.iter().enumerate() {
+                if i != index {
+                    let other_path = crate::minecraft::instance_directory(
+                        &text(other, "id"),
+                        &text(other, "slug"),
+                    )?;
+                    if path == other_path
+                        || path
+                            .to_string_lossy()
+                            .eq_ignore_ascii_case(&other_path.to_string_lossy())
+                    {
+                        return Err("Instance directory is shared by another profile".into());
+                    }
+                }
+            }
+            let staged = match fs::symlink_metadata(&path) {
+                Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {
+                    let parent_meta = fs::symlink_metadata(&parent).map_err(err)?;
+                    if !parent_meta.is_dir() || parent_meta.file_type().is_symlink() {
+                        return Err("Unsafe instances directory".into());
+                    }
+                    let temp = tempfile::Builder::new()
+                        .prefix(".deleted-")
+                        .tempdir_in(&parent)
+                        .map_err(err)?;
+                    // Persist the staging directory: never auto-delete if rollback fails.
+                    let staging = temp.keep();
+                    let dest = staging.join("data");
+                    if let Err(e) = fs::rename(&path, &dest) {
+                        let _ = fs::remove_dir(&staging);
+                        return Err(err(e));
+                    }
+                    Some((staging, dest))
+                }
+                Ok(_) => return Err("Unsafe instance directory".into()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(err(e)),
+            };
+            list.remove(index);
+            if let Err(e) = store(&app, &list) {
+                if let Some((staging, dest)) = &staged {
+                    if let Err(rollback) = fs::rename(dest, &path) {
+                        return Err(format!(
+                            "{e}; rollback failed: {rollback}. Instance data remains at {}",
+                            dest.display()
+                        ));
+                    }
+                    let _ = fs::remove_dir(staging);
+                }
+                return Err(e);
+            }
+            if let Some((staging, dest)) = staged {
+                if let Err(e) = fs::remove_dir_all(&dest) {
+                    return Err(format!(
+                        "Profile removed, but folder cleanup failed: {e}. Check {}",
+                        dest.display()
+                    ));
+                }
+                fs::remove_dir(&staging).map_err(err)?;
+            }
             Ok(json!({"success":true}))
         }
 
@@ -522,9 +870,7 @@ pub async fn dispatch(
         "cancel-microsoft-login" => Ok(state.auth.cancel()),
         "restore-session" => Ok(state.auth.restore().await),
         "logout-microsoft" => state.auth.logout().await,
-        "check-for-updates" => {
-            Ok(json!({"success":false,"error":"Use the native Tauri updater"}))
-        }
+        "check-for-updates" => Ok(json!({"success":false,"error":"Use the native Tauri updater"})),
         "get-game-directory" => Ok(json!(crate::minecraft::data_directory())),
 
         "install-and-launch" => {
@@ -554,6 +900,7 @@ pub async fn dispatch(
             crate::minecraft::launch_instance(
                 &app,
                 &id,
+                &text(&profile, "slug"),
                 &text(&profile, "minecraftVersion"),
                 &text(&profile, "loader"),
                 &text(&profile, "loaderVersion"),
@@ -563,6 +910,10 @@ pub async fn dispatch(
             .await
         }
         "install-instance" => {
+            let _launch_guard = state
+                .launching
+                .try_lock()
+                .map_err(|_| "Close Minecraft first")?;
             let id = text(&input, "id");
 
             let profile = {
@@ -580,6 +931,7 @@ pub async fn dispatch(
 
             crate::minecraft::install_instance(
                 &id,
+                &text(&profile, "slug"),
                 &text(&profile, "minecraftVersion"),
                 &text(&profile, "loader"),
                 &text(&profile, "loaderVersion"),
@@ -589,9 +941,8 @@ pub async fn dispatch(
         "get-instance-metadata" => {
             let id = text(&input, "id");
 
+            let _guard = state.profiles.lock().await;
             let profile = {
-                let _guard = state.profiles.lock().await;
-
                 profiles(&app)?
                     .into_iter()
                     .find(|p| p["id"].as_str() == Some(id.as_str()))
@@ -600,6 +951,7 @@ pub async fn dispatch(
 
             crate::minecraft::get_instance_metadata(
                 &id,
+                &text(&profile, "slug"),
                 &text(&profile, "minecraftVersion"),
                 &text(&profile, "loader"),
                 &text(&profile, "loaderVersion"),
@@ -609,25 +961,16 @@ pub async fn dispatch(
 
         "open-game-folder" => {
             let id = text(&input, "id");
-
-            let profile = {
-                let _guard = state.profiles.lock().await;
-
-                profiles(&app)?
+            let _guard = state.profiles.lock().await;
+            let path = if id.is_empty() {
+                crate::minecraft::data_directory()
+            } else {
+                let profile = profiles(&app)?
                     .into_iter()
                     .find(|p| p["id"].as_str() == Some(id.as_str()))
-                    .ok_or("Perfil não encontrado")?
+                    .ok_or("Perfil não encontrado")?;
+                crate::minecraft::instance_directory(&id, &text(&profile, "slug"))?
             };
-
-            let instance = crate::minecraft::build_instance(
-                &id,
-                &text(&profile, "minecraftVersion"),
-                &text(&profile, "loader"),
-                &text(&profile, "loaderVersion"),
-            )?;
-
-            let path = instance.runtime_dir;
-
             fs::create_dir_all(&path).map_err(err)?;
 
             #[cfg(target_os = "linux")]
@@ -650,8 +993,6 @@ pub async fn dispatch(
 
             Ok(json!({"success": true}))
         }
-        _ => Err(format!(
-            "Operação não suportada: {operation}"
-        )),
+        _ => Err(format!("Operação não suportada: {operation}")),
     }
 }

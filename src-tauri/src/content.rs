@@ -45,6 +45,7 @@ fn safe_dir(p: &Path) -> Result<()> {
 fn root(p: &Value) -> Result<PathBuf> {
     Ok(crate::minecraft::build_instance(
         field(p, "id"),
+        field(p, "slug"),
         field(p, "minecraftVersion"),
         field(p, "loader"),
         field(p, "loaderVersion"),
@@ -1173,7 +1174,13 @@ pub async fn pack(p: &Value, i: &Value, cf: bool) -> Result<(Value, tempfile::Te
         .chars()
         .take(60)
         .collect::<String>();
-    let profile = json!({"id":uid,"slug":format!("profile-{uid}"),"name":if name.is_empty(){item.name.clone()}else{name},"minecraftVersion":mc,"loader":loader,"loaderVersion":lv,"maxRam":p["maxRam"],"javaMode":"auto","javaPath":"","modpack":{"projectId":item.key,"source":item.source,"category":"modpack","name":item.name,"versionId":item.version}});
+    let name = if name.is_empty() {
+        item.name.clone()
+    } else {
+        name
+    };
+    let slug = crate::minecraft::choose_folder(&uid, &name, &[])?;
+    let profile = json!({"id":uid,"slug":slug,"name":name,"minecraftVersion":mc,"loader":loader,"loaderVersion":lv,"maxRam":p["maxRam"],"javaMode":"auto","javaPath":"","modpack":{"projectId":item.key,"source":item.source,"category":"modpack","name":item.name,"versionId":item.version}});
     let dest = root(&profile)?;
     let parent = dest.parent().ok_or("Invalid instance root")?;
     safe_dir(parent)?;
